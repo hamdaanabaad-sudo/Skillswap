@@ -1,0 +1,378 @@
+# BUILD BRIEF: SkillSwap - Peer Skill Exchange & Time-Credit Platform
+
+ROLL_NUMBER = [REPLACE WITH YOUR ROLL NUMBER]
+
+## 1. Your role and working rules
+You are a senior full-stack engineer and QA lead. Build, test, document and (as far as your tools
+allow) deploy a complete web app called SkillSwap that satisfies EVERY requirement below. It is an
+individual assessment marked out of 100: Marketplace/search/filters/sorting 15, Wallet and ledger
+accuracy 15, Booking and validation 20, My Sessions/cancellation/ratings 15, Mentor Desk 10, Design
+and responsiveness 10, Deployment 5, Demo and explanation 10. Working features and correct rejection
+of invalid actions matter more than looks: get the rules perfect first, polish second.
+- Do not ask me questions. Where the brief is ambiguous, use the interpretation written here and
+  list it under "Assumptions" in README.md.
+- No TODOs, lorem ipsum, dead buttons, console errors or half-built screens.
+- Fictional people and data only. Never write my credentials or tokens into any file.
+- If you cannot create files, output every file in full (one code block per file, path as the
+  heading) in the order of section 3, starting with js/core.js.
+- If ROLL_NUMBER above is still a placeholder, build with it and tell me in your final message
+  which single line in js/config.js to edit.
+
+## 2. Hard requirements (each one is an acceptance gate)
+R1  Five modules: Skill Marketplace, Credit Wallet, Session Booking, My Sessions, Mentor Desk.
+R2  No login. A clearly visible switcher for pre-made demo members; the wallet, sessions and
+    mentor desk always belong to the selected member, and switching updates every view.
+R3  Every member starts with exactly 10 credits. Balance == 10 + sum of that member's ledger
+    entries after EVERY booking, cancellation and completion. Session cost: integer 1-5 credits.
+R4  A learner can hold at most 3 active (status Booked) bookings at a time.
+R5  Cancelling a Booked session: at least 2 hours before start = full refund; less than 2 hours
+    = 50% refund, rounded down.
+R6  Everything (members, balances, ledger, offers, slots, bookings, ratings) survives a refresh.
+R7  Public static site that opens with no sign-in. The roll number is clearly displayed on the
+    landing page (and in the header of every view).
+R8  The REAL current time (Date.now()) drives every past / future / 2-hour check.
+R9  Every invalid action is rejected with a clear, specific message and changes nothing.
+R10 Responsive from 360 px phones to desktop; readable, high-contrast, labelled form fields;
+    clear success, error and empty-state messages.
+R11 A "Reset demo" control restores the starting data.
+
+## 3. Tech stack and files
+- Plain HTML + CSS + vanilla JavaScript with classic <script> tags (NOT ES modules), so index.html
+  also works when double-clicked. No build step, no package.json, no CDN, no web fonts, no
+  analytics: system font stack, inline SVG icons, inline SVG favicon (no 404s). Relative URLs only
+  (must work on a GitHub Pages sub-path). index.html sits at the repo root. Hash routes (#/market,
+  #/wallet, #/sessions, #/mentor) so a refresh keeps the view and no server rewrites are needed.
+- If your platform forces React/Vite, keep the same architecture (one pure rules module + thin UI)
+  and document the build command and output folder in README.md.
+- Files:
+    index.html
+    css/styles.css
+    js/config.js   constants and ROLL_NUMBER (UMD)
+    js/core.js     ALL business rules as pure functions (UMD: runs in the browser and in Node)
+    js/storage.js  the only file that touches localStorage / sessionStorage
+    js/seed.js     demo data generator (UMD)
+    js/ui.js       rendering, modals, toasts
+    js/app.js      router, event wiring, 30-second ticker
+    tests/scenarios.js, tests/run.js (run with: node tests/run.js), tests.html
+    README.md, SUBMISSION_NOTE.md, DEMO_SCRIPT.md
+- Keep code small and commented in plain English; I must be able to explain it in a viva.
+
+## 4. Architecture, data model and credit accounting
+Keep booking, cancellation and completion rules in ONE place so wallet and ledger can never disagree.
+- js/core.js owns every rule. UI and storage never calculate credits.
+- Every mutating function is pure: fn(state, args, now = Date.now()) returns
+  { ok:true, state:newState, result } or { ok:false, errors:[{code, message}] }.
+  On failure nothing changes. Show every returned message to the user.
+- Balance is DERIVED, never stored: balance(m) = START_CREDITS + sum of m's ledger amounts.
+- Slot availability is DERIVED: a slot is taken only while a booking on it is Booked or Completed.
+  Cancelling therefore reopens the slot; the Cancelled booking stays as history.
+- UI action flow: reload latest state from storage -> call core -> if ok, save in one write ->
+  re-render EVERY view. Two tabs then behave correctly (a slot taken in tab A is refused in tab B).
+  Also listen to the "storage" event to refresh other tabs. One render function per view; no state
+  duplicated in the DOM.
+- Never trust UI state: every rule is re-checked against Date.now() at click time. A 30-second
+  ticker re-renders time-dependent text and states (open-slot counts, "starts in...", blocked buttons).
+- Render user text with textContent or escaping (never innerHTML with user strings). Search uses
+  plain substring matching, never a RegExp built from user input. All credit amounts are integers.
+- config.js constants: START_CREDITS=10, MAX_ACTIVE_BOOKINGS=3, FULL_REFUND_WINDOW_MS=7200000,
+  LATE_REFUND_RATE=0.5, MIN_COST=1, MAX_COST=5, DURATIONS=[30,60],
+  LEVELS=[Beginner,Intermediate,Advanced],
+  CATEGORIES=[Programming,Design,Music,Languages,Academics,Productivity].
+
+Data model (times are epoch ms, shown in the local timezone with Intl.DateTimeFormat):
+  Member  {id, name}
+  Offer   {id, mentorId, title, category, level, durationMin, cost, slots:[{id, startsAt}],
+           baseRatingSum, baseRatingCount, createdAt}
+  Booking {id: "BK-" + 6 random A-Z0-9 chars (unique; regenerate on collision; use
+           crypto.getRandomValues with a Math.random fallback), offerId, slotId, learnerId,
+           mentorId, offerTitle, startsAt, endsAt, cost, status "Booked"|"Completed"|"Cancelled",
+           createdAt, cancelledAt?, refundAmount?, completedAt?, rating?, ratedAt?}
+  Ledger  {id, memberId, type "booking"|"refund"|"earning", amount (signed integer), bookingId,
+           offerId, offerTitle, at, note}
+  State   {version, members, offers, bookings, ledger, seededAt}
+  (The selected member is NOT in State: see section 8.)
+
+Credit accounting (credits are never created or lost):
+- Booking: learner gets a "booking" entry of -cost immediately (the credits are held in escrow).
+- Completion: mentor gets an "earning" entry of +cost, ONLY at completion, never at booking.
+- Cancellation: learner gets a "refund" entry of +refund (record it even when it is 0). The part
+  not refunded (cost - refund) stays in a platform pool; the mentor gets nothing for a cancelled
+  session.
+- Nothing else moves credits. core.auditCredits(state) must prove, for every member,
+  balance == 10 + sum(ledger), and globally: sum(balances) + escrow (cost of all Booked bookings)
+  + pool (sum of cost - refund over Cancelled bookings) == 10 x number of members.
+  Show it as a green "Credits reconcile" panel on the Wallet page and call it in every test.
+
+## 5. Business rules (implement exactly; keep all messages in one MSG object in core.js)
+Messages may be reworded but must stay equally specific; <...> is filled with real values.
+
+5.1 bookSlot(state, {learnerId, offerId, slotId}, now)
+Collect every failure and return them in this order (if check 1 or 2 fails, return only that one):
+ 1 NOT_FOUND   "This slot no longer exists."
+ 2 OWN_OFFER   "You can't book your own offer."
+ 3 SLOT_PAST   "This slot is in the past (or has already started), so it can't be booked."
+ 4 SLOT_TAKEN  "This slot is already taken by another learner."
+               (if the taker is the same learner: "You have already booked this slot (<bookingId>).")
+ 5 LIMIT       "Booking limit reached: you already have 3 active bookings (maximum 3). Cancel one
+               or wait until one is completed."
+ 6 TIME_CLASH  "Time clash: you already have <title> from <start> to <end>, which overlaps this
+               slot." (for a session the member teaches: "you are teaching <title> ...").
+               Overlap test: a.start < b.end && b.start < a.end (back-to-back is allowed). Compare
+               with the member's Booked sessions as learner AND as mentor.
+ 7 NO_CREDITS  "Not enough credits: this session costs <cost> but you have <balance>."
+Success: create a Booked booking with a unique ID and a "booking" ledger entry (-cost); return the
+confirmation data (booking ID, offer, mentor, time range, cost, new balance).
+
+5.2 cancelBooking(state, {bookingId, actorId}, now)
+- Only the booking's learner, and only while status is Booked. Otherwise: Completed -> "Completed
+  sessions can't be cancelled."; Cancelled -> "This session is already cancelled."; another member ->
+  "Only the learner who booked this session can cancel it."
+- msBefore = startsAt - now. msBefore >= 2 hours (exactly 2:00:00 counts) -> refund = cost ("Full
+  refund"). Otherwise (including a session that already started but is not completed) ->
+  refund = Math.floor(cost * 0.5) ("50% refund, rounded down": cost 1 refunds 0, cost 3 refunds 1).
+- Effects: status Cancelled + refundAmount + cancelledAt; a "refund" ledger entry; the slot is
+  bookable again (if still in the future).
+- previewCancellation(state, {bookingId}, now) returns {refund, tier, explanation} so the UI can say
+  "You'll get 1 credit back (50% of 3, rounded down, because the session starts in 58 min)" in an
+  in-page confirm modal BEFORE cancelling. The real refund is recomputed on confirm.
+
+5.3 completeSession(state, {bookingId, actorId}, now)
+- Only the offer's mentor: else "Only the mentor of this offer can complete it."
+- Cancelled -> "A cancelled session can't be marked as completed."; Completed -> "This session is
+  already completed."
+- now < startsAt -> "Too early: this session starts <time>. You can mark it completed only after it
+  starts."
+- Success: status Completed + completedAt; the mentor gets an "earning" entry (+cost) exactly once.
+
+5.4 rateSession(state, {bookingId, actorId, rating}, now)
+- Only the booking's learner; status must be Completed ("You can rate a session only after it is
+  completed."); one rating per booking ("You've already rated this session."); integer 1-5
+  ("Please choose a rating from 1 to 5.").
+- Offer average = (baseRatingSum + sum of its bookings' ratings) / (baseRatingCount + number of rated
+  bookings). Show one decimal plus count, e.g. "4.3 (28)"; no ratings -> "New" (sorts as 0). The new
+  average appears everywhere immediately.
+
+5.5 createOffer(state, {mentorId, title, category, level, durationMin, cost, slotStarts[]}, now)
+Return ALL field errors and create nothing if:
+- title is empty/whitespace or not 3-60 characters;
+- category or level is not in the lists, or duration is not 30 or 60;
+- cost is not an integer from 1 to 5 (reject 0, 6, 2.5, empty, NaN, text);
+- there are no slots, more than 10 slots, or any slot is an invalid date, not in the future,
+  duplicated, or overlapping (duration-aware) another slot of the same mentor on any of their offers.
+
+5.6 addMember({name}): 2-40 characters, unique ignoring case; starts with exactly 10 credits and an
+empty ledger.
+
+## 6. Screens and behaviour
+6.1 Shell
+- Sticky header: logo; a high-contrast badge "Roll No: <ROLL_NUMBER>" on EVERY view (also on mobile);
+  the member switcher (labelled <select> "Acting as", each option shows name + balance); "New member";
+  "Reset demo". Set document.title to "SkillSwap | Roll No <ROLL_NUMBER>".
+- Navigation: Marketplace, Wallet, My Sessions, Mentor Desk (top tabs on desktop, bottom bar on
+  mobile, aria-current on the active one). The landing view is the Marketplace with a one-line hero
+  ("Teach one hour. Learn one hour. Keep every credit honest.") and the roll number visible without
+  scrolling at 360 px width. Footer: "Run self-tests" (opens tests.html) and the credit-audit status.
+- Feedback: aria-live toasts (success green; errors red and kept until dismissed) and in-page modals
+  (focus trap, Esc closes, focus returns). NEVER use alert/confirm/prompt. Every message says what
+  happened with numbers (cost, balance, refund, new average).
+- Blocked actions use aria-disabled="true" + blocked styling, NOT the HTML disabled attribute, so a
+  click still runs the rule and shows its exact message (reviewers must be able to see every block).
+- Switching member re-renders every view from the same state and shows "Now acting as <name>".
+
+6.2 Marketplace
+- Toolbar: search box (label "Search by title or mentor"; case-insensitive, trimmed; matches title
+  OR mentor name only), Category select, Level select, Sort select (Default, Cost low-high, Cost
+  high-low, Rating high-low, Rating low-high), "Clear filters", live count ("Showing 7 of 15").
+  Search, both filters and sorting work TOGETHER in one pipeline. Default order: soonest open slot
+  first, Fully Booked last.
+- Offer card: title, mentor, category, level, duration, cost, rating + count, open-slot count, next
+  open slot. Zero open slots -> "Fully Booked" badge and a blocked Book button ("Fully booked: every
+  slot is taken or has passed."). Own offers show "Your offer" and Book shows the own-offer message.
+- Book flow: Book opens a modal with the offer summary and its slots grouped by day, each marked
+  Available / Taken / Passed (past slots in a collapsed "Earlier slots" group). Taken and passed slots
+  are blocked buttons that show their message when clicked. Choosing a free slot shows "Cost N,
+  balance after booking M". Confirm calls bookSlot (disable it while processing so a double click
+  cannot book twice). On failure show ALL returned messages in a role="alert" box in the modal and as
+  a toast. On success show a confirmation modal with the large unique booking ID, offer, mentor, time
+  range, cost, new balance and a "View in My Sessions" button.
+- Empty state when nothing matches: message + "Clear filters". Grid: 1 column phone, 2 tablet, 3 desktop.
+
+6.3 Wallet
+- Big balance; "Starting credits: 10"; totals (spent, earned, refunded) and credits held for Booked
+  sessions. Ledger table, newest first: date/time, type badge (Booking/Refund/Earning), session (title
+  + booking ID), amount (colour AND +/- sign), running balance. Above it show the proof, e.g.
+  "10 + (-3) + 1 = 8, matches". Filter by type. Empty state with a link to the Marketplace.
+- The credit-audit panel from section 4. On small screens the table becomes stacked cards.
+
+6.4 My Sessions
+- The learner's sessions: booking ID, skill, mentor, time range, credits, status badge. Status chips
+  with counts (All, Booked, Completed, Cancelled). Order: Booked first (soonest first), then the rest
+  (most recent first).
+- Booked: Cancel opens a confirm modal with the refund preview. Completed/Cancelled: Cancel is shown
+  blocked with its message. Completed and unrated: accessible 1-5 star control + "Submit rating";
+  rated: "Your rating: 4". Cancelled: "Refunded 1 of 3 credits (50%, rounded down)".
+- Empty states: no sessions at all (link to the Marketplace) and no sessions for the chosen status.
+
+6.5 Mentor Desk
+- "Create an offer" form with labelled fields: title, category, level, duration (30/60), cost (1-5),
+  slots (repeatable datetime-local rows with Add/Remove plus quick chips "+1 h", "+90 min", "+3 h",
+  "Tomorrow 10:00", computed from the real time). Inline field errors (aria-describedby) plus a
+  summary; keep typed values on error; on success a toast and the offer is in the Marketplace at once.
+- "My offers": title, rating, open/total slots; earned credits and pending credits (Booked sessions).
+- "Bookings on my offers": table SORTED BY START TIME (earliest first): booking ID, learner, offer,
+  time, credits, status, action. "Mark completed" is blocked-with-message before the start, for
+  Cancelled and for already Completed sessions; otherwise it works and the mentor's wallet and ledger
+  update.
+- Empty states for no offers and no bookings.
+
+6.6 Look and feel
+Clean and consistent: CSS custom properties for colours, spacing (4/8 px scale), radius, shadow; one
+accent colour plus neutrals; status never shown by colour alone (icon + text). Contrast >= 4.5:1 for
+text and 3:1 for UI parts. 16 px base font, 1.5 line height, tap targets >= 44 px, visible
+:focus-visible rings, prefers-reduced-motion respected. Semantic HTML (header/nav/main/footer, one h1,
+table caption + th scope, real buttons, a <label> for every field). Breakpoints: <=640 px one column +
+bottom nav + stacked cards; 641-1024 px two columns; >=1025 px three. No horizontal scroll at 360 px.
+Evergreen browsers incl. iOS Safari 14+: avoid bleeding-edge APIs.
+
+## 7. Seed data (js/seed.js, generated relative to the REAL current time on first load and on Reset)
+Build it by REPLAYING real core actions with an injected `now` (history happened in the past), so
+ledger, escrow and ratings are consistent by construction; then run auditCredits and throw if it fails.
+Members (all start with 10): Aarav Mehta (default), Diya Nair, Kabir Singh, Meera Iyer, Rohan Das,
+Sana Khan.
+15 offers (title - category - level - minutes - credits):
+ Aarav: Python Basics for Absolute Beginners - Programming - Beginner - 60 - 2
+        Git & GitHub in 30 Minutes - Programming - Beginner - 30 - 1
+        Build a REST API with Flask - Programming - Advanced - 60 - 5
+ Diya:  Figma: Design Your First App Screen - Design - Beginner - 60 - 3
+        Poster Design with Canva - Design - Beginner - 30 - 1
+        Design Systems & Auto Layout - Design - Advanced - 60 - 5
+ Kabir: Guitar Chords in One Hour - Music - Beginner - 60 - 3
+        Intermediate Fingerstyle Guitar - Music - Intermediate - 60 - 4
+ Meera: Conversational Spanish: First Steps - Languages - Beginner - 30 - 2
+        IELTS Speaking Practice - Languages - Intermediate - 60 - 4
+ Rohan: Calculus: Limits & Derivatives - Academics - Intermediate - 60 - 3
+        Statistics for Exams - Academics - Advanced - 60 - 5
+        Linear Algebra Crash Course - Academics - Beginner - 30 - 2
+ Sana:  Resume & LinkedIn Review - Productivity - Beginner - 30 - 2
+        Notion Study Planner Setup - Productivity - Intermediate - 30 - 1
+Guarantees (assert them in tests):
+ G1 Aarav has exactly 10 credits and no bookings made by him or on his offers.
+ G2 Sana has exactly 4 credits and no active bookings (via completed history as a learner); at least
+    two 5-credit offers by other mentors have open slots.
+ G3 At least one offer is Fully Booked and at least one has exactly one open slot.
+ G4 At least two offers (cost >= 2) have an open slot starting 75-110 minutes after seeding (50% refund
+    demo); at least three have open slots more than 6 hours away (full refund demo).
+ G5 At least 3 Booked sessions whose start already passed (different mentors) so a mentor can press
+    "Mark completed" immediately; at least 2 Completed sessions, one not yet rated by its learner; at
+    least 1 Cancelled session with its refund in the ledger.
+ G6 No member holds more than 2 active bookings at seed time.
+ G7 Every other offer has 3-6 upcoming slots spread over the next 7 days between 08:00 and 21:00 local
+    time, and no mentor's slots overlap.
+ G8 Every offer has baseRatingCount 3-40 with an average between 3.5 and 4.9 (not all equal).
+ G9 balance == 10 + sum(ledger) for every member and auditCredits passes.
+
+## 8. Persistence and robustness
+- State lives under one versioned localStorage key ("skillswap.v1"); every mutation saves in a single
+  synchronous write. The selected member is kept per tab in sessionStorage (so two tabs can act as two
+  members), falling back to the last-used member in localStorage for a new tab.
+- On load: parse, validate the shape, run auditCredits. Missing -> seed. Corrupt or old version -> copy
+  the old text to "skillswap.backup", reseed and show a visible notice.
+- Wrap every storage call in try/catch. If storage is blocked, run in memory and show a persistent
+  warning "Storage is blocked: your data will be lost on refresh."
+- Reset demo (in-page confirm modal) wipes saved data, reseeds from the current real time, selects
+  Aarav again and shows a toast.
+- If no offer has any open future slot (demo data expired), show a banner "Demo slots have expired"
+  with a Reset demo button.
+- No cookies and no network requests at runtime.
+
+## 9. Tests (write them BEFORE the UI; all must pass)
+tests/scenarios.js (UMD) exports runAll(core, seed) -> [{name, pass, detail}]. It is used by
+`node tests/run.js` (exit code 1 on failure) and by tests.html, an in-browser self-test page that
+runs on a sandboxed in-memory state and never touches the app's saved data. Cover at least:
+ a) The 14 official scenarios: 1 book a 3-credit session with 10 credits -> balance 7 and a booking
+    ledger entry; 2 book a 5-credit session with 4 credits -> blocked (credits); 3 book your own offer
+    -> blocked; 4 book a taken slot -> blocked; 5 hold 3 active bookings, try a 4th -> blocked
+    (limit); 6 two overlapping sessions -> second blocked; 7 cancel 5 h before start (cost 3) ->
+    refund 3 and the slot reopens; 8 cancel 1 h before start (cost 3) -> refund 1; 9 cancel a
+    Completed session -> not allowed; 10 mentor completes before start -> not allowed; 11 mentor
+    completes after start -> mentor balance rises and an earning entry exists; 12 rate a completed
+    session twice -> second blocked; 13 create an offer with no slot -> rejected; 14 refresh -> a
+    save/load round-trip is deep-equal.
+ b) Extra rules: past slot blocked; mentor NOT credited at booking time; a Cancelled session can't be
+    completed; double completion pays once; exactly 2:00:00 before start = full refund; cost-1 late
+    cancel refunds 0 and still writes a refund entry; cancelling an already-started Booked session
+    refunds 50%; the average rating updates after a rating; every blocked action changes nothing;
+    two simultaneous failures (e.g. limit + credits) list both messages.
+ c) Invariants after EVERY step: balance == 10 + sum(ledger) for each member; auditCredits passes; no
+    slot has two active bookings; no learner has more than 3 Booked; no learner has two overlapping
+    Booked sessions.
+ d) A fuzz test: 1000 random valid and invalid actions with a moving injected clock; invariants (c)
+    must hold after each one.
+ e) Seed guarantees G1-G9.
+If you have a terminal, run the tests and paste the summary. After the UI exists, walk through
+DEMO_SCRIPT.md in a real or headless browser (Playwright if available) and fix any deviation.
+
+## 10. Optional enhancements (ONLY after sections 1-9 pass; never at the cost of core quality)
+- "Recommended for you" row in the Marketplace based on categories the member has booked before
+  (Booked + Completed, most-booked first); open offers they don't teach and haven't booked; top 3 by
+  rating; label "Because you booked <Category>"; hidden when there is no history.
+- Calendar view: a List | Calendar toggle in My Sessions showing the next 7 days as an agenda, with
+  sessions the member learns and teaches styled differently; stacked on mobile.
+- Ledger CSV export on the Wallet (ISO date, type, amount, running balance, booking ID, session;
+  quote and escape cells; neutralise cells starting with = + - @).
+- Leaderboard of top mentors by completed sessions (tie-break: average rating, then name), with the
+  selected member highlighted.
+- Dark mode: toggle + prefers-color-scheme, saved; both themes meet the contrast rules.
+
+## 11. Deliverables and deployment
+1. Source in a git repo with a clean history and a .gitignore, plus skillswap.zip of the project root
+   (without .git) if you can create it.
+2. README.md: what it is; feature checklist per module; how to run locally (open index.html or
+   `npx serve`); how to run tests; file map; data model; rule table; design decisions (derived
+   balance, escrow/pool accounting, real-time checks, per-tab member); Assumptions; Known issues
+   (honest); AI tools used; Deploy steps; a requirement -> file/function compliance table.
+3. SUBMISSION_NOTE.md (max 200 words, ready to paste): Completed features / AI tools used (name
+   yourself and your model if known, plus "other tools: <I will add>") / Known issues.
+4. DEMO_SCRIPT.md: a click-by-click 5-minute walkthrough using the real seeded names, with the
+   expected result of each step, showing in order: a successful booking with balance and ledger
+   updating; each blocked booking (own offer, taken slot, past slot, not enough credits, 3-booking
+   limit, overlap); a full-refund cancel and a 50%-refund cancel; a mentor completing a session and
+   earning; a rating added once (second attempt blocked); a refresh with everything intact; Reset
+   demo. Add a tip for creating a near-term slot in the Mentor Desk if the seeded 75-110-minute slots
+   have passed. End with 10 likely viva questions and short answers in simple words I can say out
+   loud (why a derived balance, how overlap is computed, where the 2-hour rule lives, what happens at
+   exactly 2:00:00, why localStorage, how persistence works, how a slot becomes free, how credit
+   integrity is guaranteed, where forfeited credits go, how it was tested).
+5. Deployment (static site, no build): if you have tools and access, deploy and give me the public
+   URL. Otherwise stop at "ready to deploy" and put exact click-by-click steps in README.md for:
+   (a) Netlify Drop: drag the project folder (index.html at its root) onto app.netlify.com/drop, then
+   log in or claim the site so it stays online; (b) GitHub Pages: push to GitHub, Settings > Pages >
+   Deploy from a branch > main / (root), URL https://<user>.github.io/<repo>/; (c) Vercel: import the
+   repo, Framework Preset "Other", no build command, and submit the production domain, making sure
+   Deployment Protection does not ask visitors to log in. Tell me to open the final URL in a
+   private/incognito window and press "Run self-tests" there.
+
+## 12. Process, final audit and final message
+Phase 0: write a plan of at most 15 lines (assumptions + function signatures) and continue at once.
+Then: 1 config + core + tests green (no UI yet); 2 storage + seed + seed tests; 3 shell, Marketplace,
+booking flow; 4 Wallet + My Sessions; 5 Mentor Desk; 6 responsive / accessibility / polish pass,
+checked at 360, 768 and 1280 px; 7 optional enhancements only if 1-6 are green; 8 docs, deploy, final
+audit. Run tests after each phase; commit after each phase if git is available.
+If time or context runs short, protect in this order: core rules + tests, persistence, Marketplace +
+booking, My Sessions, Mentor Desk, Wallet, responsiveness, docs, optional features.
+
+Final audit before you say "done" (fix and re-test anything that fails):
+ [ ] Search + category + level + sort work together; Fully Booked and own offers cannot be booked
+ [ ] Wallet balance == 10 + ledger after every action (audit panel green)
+ [ ] Every booking block shows a clear message: credits, slot taken, slot past, 3-booking limit,
+     overlap, own offer
+ [ ] Cancel follows the 2-hour rule incl. rounding down; the slot reopens
+ [ ] Mentor is paid only on completion; completing before start or a Cancelled session is blocked
+ [ ] One rating per completed session; the average updates in the Marketplace and Mentor Desk
+ [ ] Refresh keeps balances, bookings, ratings and offers; Reset demo restores the seed
+ [ ] Roll number visible on the landing page; works at 360 px and on desktop; keyboard usable
+ [ ] README, SUBMISSION_NOTE and DEMO_SCRIPT exist and match the real app
+
+Final message (short): live URL or "ready to deploy"; test results (N/N passed); the compliance
+table; assumptions; known issues; the ROLL_NUMBER line to edit if it is still a placeholder; and the
+manual steps left for me (deploy if needed, incognito check, submit).
