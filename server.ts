@@ -1,3 +1,4 @@
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import { ROLL_NUMBER } from './src/core/config.ts';
@@ -19,6 +20,7 @@ import { runAll } from './src/tests/scenarios.ts';
 
 async function startServer(): Promise<void> {
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({ limit: '1mb' }));
 
   // Ensure initial state exists on boot
@@ -136,14 +138,17 @@ async function startServer(): Promise<void> {
   } else {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
   }
 
   const port = Number(process.env.PORT || 3000);
-  app.listen(port, '0.0.0.0', () => {
+  httpServer.listen(port, '0.0.0.0', () => {
     console.log(`SkillSwap server listening on http://localhost:${port}`);
   });
 }
